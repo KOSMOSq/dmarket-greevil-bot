@@ -135,10 +135,21 @@ WATCHES = [
 ]
 
 
-def send_telegram_message(text: str) -> bool:
+def buy_button(offer: dict) -> dict:
+    """Inline "Купить" button, handled by the Cloudflare Worker in worker/."""
+    price_cents = offer.get("priceCents", 0)
+    return {"inline_keyboard": [[{
+        "text": f"🛒 Купить ${price_cents / 100:.2f}",
+        "callback_data": f"b:{offer['offerId']}:{price_cents}",
+    }]]}
+
+
+def send_telegram_message(text: str, reply_markup: dict | None = None) -> bool:
+    data = {"chat_id": TELEGRAM_CHAT_ID, "text": text, "parse_mode": "HTML"}
+    if reply_markup:
+        data["reply_markup"] = json.dumps(reply_markup)
     response = requests.post(f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage",
-                             data={"chat_id": TELEGRAM_CHAT_ID, "text": text, "parse_mode": "HTML"},
-                             timeout=30)
+                             data=data, timeout=30)
     if not response.ok:
         logging.error(f"Telegram error: {response.text}")
     return response.ok
@@ -189,7 +200,8 @@ def main() -> None:
             found = watch["match"](lines)
             logging.info(f"{offer['title']} ${offer.get('priceCents', 0) / 100:.2f} — "
                          f"{watch['label']}: {found or 'no match'}")
-            if found and not send_telegram_message(build_message(watch, offer, found, view_at_steam)):
+            if found and not send_telegram_message(build_message(watch, offer, found, view_at_steam),
+                                                   buy_button(offer)):
                 continue  # not delivered — try again on the next run
             seen[offer_id] = found
 
