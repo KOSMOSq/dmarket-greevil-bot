@@ -3,5 +3,5 @@ main = "src/index.js"
 compatibility_date = "2026-11-01"
 
 [vars]
-# Hard cap for one purchase via the button, in cents ($100.00).
-MAX_PRICE_CENTS = "10000"
+# Hard cap for one purchase via the button, in cents ($15.00).
+MAX_PRICE_CENTS = "1500"
