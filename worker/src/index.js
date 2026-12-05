@@ -67,10 +67,11 @@ async function handleCallback(query, env) {
       return setButtons(env, chatId, messageId, [noopButton("❌ Уже продан")]);
     }
     await answer(env, query.id);
-    // One button per row so the price isn't cut off.
-    return setButtons(env, chatId, messageId,
-      [{ text: `✅ Подтвердить покупку за ${price}`, callback_data: `c:${offerId}:${priceCents}` }],
-      [{ text: "✖ Отмена", callback_data: `x:${offerId}:${priceCents}` }]);
+    // Short labels so the price fits on narrow screens.
+    return setButtons(env, chatId, messageId, [
+      { text: `✅ ${price}`, callback_data: `c:${offerId}:${priceCents}` },
+      { text: "✖", callback_data: `x:${offerId}:${priceCents}` },
+    ]);
   }
 
   if (action === "x") {
