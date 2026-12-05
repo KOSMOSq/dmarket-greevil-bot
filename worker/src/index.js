@@ -3,7 +3,7 @@
  *
  * Flow: "🛒 Купить $X" -> "✅ Подтвердить / ✖ Отмена" -> DMarket buy -> the
  * button turns into the result and a reply with details is sent.
- * Also answers /start and /balance (or the "💰 Баланс" keyboard button).
+ * Also answers /start and /balance (from the bot's Menu).
  *
  * Secrets (wrangler secret put ...), never in code:
  *   TELEGRAM_BOT_TOKEN, WEBHOOK_SECRET  - Telegram side
@@ -27,26 +27,20 @@ export default {
   },
 };
 
-const BALANCE_BUTTON = "💰 Баланс";
-
 async function handleMessage(message, env) {
   const chatId = message.chat.id;
   if (String(message.from?.id) !== String(env.OWNER_ID)) {
     return send(env, chatId, "Это личный бот.");
   }
   const text = (message.text || "").trim();
-  if (text === "/balance" || text === BALANCE_BUTTON) {
-    return send(env, chatId, await balanceText(env), balanceKeyboard());
+  if (text === "/balance") {
+    return send(env, chatId, await balanceText(env));
   }
   if (text === "/start") {
     return send(env, chatId,
-      "Присылаю новые находки с DMarket с кнопкой «Купить».\n" +
-      `Баланс — кнопка «${BALANCE_BUTTON}» внизу или /balance.`, balanceKeyboard());
+      "Присылаю новые находки с DMarket с кнопкой «Купить».\nБаланс — Menu → /balance.",
+      { remove_keyboard: true });
   }
-}
-
-function balanceKeyboard() {
-  return { keyboard: [[{ text: BALANCE_BUTTON }]], resize_keyboard: true, is_persistent: true };
 }
 
 async function handleCallback(query, env) {
