@@ -23,7 +23,7 @@ load_dotenv()
 
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
-# Your own DMarket account id (shown by the bot's Balance button): your own
+# Your own DMarket account id (GitHub secret DMARKET_OWNER_ID): your own
 # listings are skipped. Optional.
 DMARKET_OWNER_ID = os.getenv("DMARKET_OWNER_ID", "").strip()
 

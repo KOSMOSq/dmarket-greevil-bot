@@ -143,10 +143,7 @@ async function balanceText(env) {
     const response = await dmarketRequest(env, "GET", "/account/v1/balance");
     const data = await response.json().catch(() => ({}));
     if (!response.ok) return `❌ DMarket: ${explainError(data.code || data.error, data.message || response.status)}`;
-    const balance = `💰 Баланс DMarket: $${(Number(data.usd) / 100).toFixed(2)}`;
-    // The account id lets the finder skip your own listings (DMARKET_OWNER_ID on GitHub).
-    const user = await (await dmarketRequest(env, "GET", "/account/v1/user")).json().catch(() => ({}));
-    return user.id ? `${balance}\nID аккаунта: ${user.id}` : balance;
+    return `💰 Баланс DMarket: $${(Number(data.usd) / 100).toFixed(2)}`;
   } catch (error) {
     return `❌ Ошибка запроса: ${error.message}`;
   }
