@@ -186,6 +186,14 @@ function reply(env, chatId, messageId, text) {
 
 // ---------- helpers ----------
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const toHex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
-const fromHex = (hex) => Uint8Array.from(hex.match(/../g).map((h) => parseInt(h, 16)));
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function toHex(bytes) {
+  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function fromHex(hex) {
+  return Uint8Array.from(hex.match(/../g).map((h) => parseInt(h, 16)));
+}
