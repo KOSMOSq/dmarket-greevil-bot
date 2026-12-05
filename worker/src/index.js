@@ -33,6 +33,7 @@ async function handleCallback(query, env) {
   if (String(query.from.id) !== String(env.OWNER_ID)) {
     return answer(env, query.id, "Покупать может только владелец бота", true);
   }
+  if (action === "bal") return answer(env, query.id, await balanceText(env), true);
   if (!offerId || !/^\d+$/.test(priceCents || "")) return answer(env, query.id);
   const price = `$${(Number(priceCents) / 100).toFixed(2)}`;
 
@@ -103,6 +104,18 @@ async function buyOffer(env, offerId, priceCents) {
   return { ok: true, status: data.status, orderId: data.orderId };
 }
 
+// Read-only signed request: shows the keys and signature work without buying.
+async function balanceText(env) {
+  try {
+    const response = await dmarketRequest(env, "GET", "/account/v1/balance");
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) return `❌ DMarket: ${explainError(data.code || data.error, data.message || response.status)}`;
+    return `💰 Баланс DMarket: $${(Number(data.usd) / 100).toFixed(2)}`;
+  } catch (error) {
+    return `❌ Ошибка запроса: ${error.message}`;
+  }
+}
+
 async function dmarketRequest(env, method, path, body = "") {
   const timestamp = String(Math.floor(Date.now() / 1000));
   // DMarket signs METHOD + path(+query) + body + timestamp with Ed25519.
@@ -113,7 +126,7 @@ async function dmarketRequest(env, method, path, body = "") {
     method,
     body: body || undefined,
     headers: {
-      "Content-Type": "application/json",
+      ...(body ? { "Content-Type": "application/json" } : {}),
       "X-Api-Key": env.DMARKET_PUBLIC_KEY.toLowerCase(),
       "X-Sign-Date": timestamp,
       "X-Request-Sign": `dmar ed25519 ${signature}`,
