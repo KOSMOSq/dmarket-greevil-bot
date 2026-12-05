@@ -23,6 +23,9 @@ load_dotenv()
 
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
+# Your own DMarket account id (shown by the bot's Balance button): your own
+# listings are skipped. Optional.
+DMARKET_OWNER_ID = os.getenv("DMARKET_OWNER_ID", "").strip()
 
 DOTA2_GAME_ID = "9a92"
 SEEN_FILE = Path(__file__).with_name("seen.json")
@@ -175,7 +178,8 @@ def main() -> None:
 
     for watch in WATCHES:
         try:
-            offers = [o for o in fetch_offers(watch["search"]) if watch["accept"](o)]
+            offers = [o for o in fetch_offers(watch["search"])
+                      if watch["accept"](o) and not (DMARKET_OWNER_ID and o.get("owner") == DMARKET_OWNER_ID)]
         except requests.RequestsError as error:
             logging.warning(f"{watch['name']}: DMarket search failed: {error}")
             all_fetched = False
