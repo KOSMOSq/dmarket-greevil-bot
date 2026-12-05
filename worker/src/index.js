@@ -67,10 +67,10 @@ async function handleCallback(query, env) {
       return setButtons(env, chatId, messageId, [noopButton("❌ Уже продан")]);
     }
     await answer(env, query.id);
-    return setButtons(env, chatId, messageId, [
-      { text: `✅ Подтвердить ${price}`, callback_data: `c:${offerId}:${priceCents}` },
-      { text: "✖ Отмена", callback_data: `x:${offerId}:${priceCents}` },
-    ]);
+    // One button per row so the price isn't cut off.
+    return setButtons(env, chatId, messageId,
+      [{ text: `✅ Подтвердить покупку за ${price}`, callback_data: `c:${offerId}:${priceCents}` }],
+      [{ text: "✖ Отмена", callback_data: `x:${offerId}:${priceCents}` }]);
   }
 
   if (action === "x") {
@@ -222,9 +222,10 @@ function answer(env, callbackQueryId, text, showAlert = false) {
     { callback_query_id: callbackQueryId, text, show_alert: showAlert });
 }
 
-function setButtons(env, chatId, messageId, buttons) {
+// Each argument after messageId is one row of buttons.
+function setButtons(env, chatId, messageId, ...rows) {
   return telegram(env, "editMessageReplyMarkup",
-    { chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: [buttons] } });
+    { chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: rows } });
 }
 
 function send(env, chatId, text, replyMarkup) {
