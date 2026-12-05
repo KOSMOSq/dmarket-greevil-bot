@@ -62,6 +62,10 @@ async function handleCallback(query, env) {
   const price = `$${(Number(priceCents) / 100).toFixed(2)}`;
 
   if (action === "b") {
+    if (!(await offerStillListed(offerId))) {
+      await answer(env, query.id, "Лот уже продан", true);
+      return setButtons(env, chatId, messageId, [noopButton("❌ Уже продан")]);
+    }
     await answer(env, query.id);
     return setButtons(env, chatId, messageId, [
       { text: `✅ Подтвердить ${price}`, callback_data: `c:${offerId}:${priceCents}` },
@@ -106,6 +110,11 @@ async function handleCallback(query, env) {
            : `⏳ DMarket ещё обрабатывает заказ (${result.orderId || "без id"}). Проверь инвентарь через минуту.`);
   }
 
+  // DMarket doesn't document a "sold" code, so check the market ourselves.
+  if (!(await offerStillListed(offerId))) {
+    await setButtons(env, chatId, messageId, [noopButton("❌ Не успел — уже продан")]);
+    return reply(env, chatId, messageId, "❌ Не успел: лот купили раньше. Деньги не списаны.");
+  }
   await setButtons(env, chatId, messageId, [buyButton(offerId, priceCents, "🔁 Ещё раз")]);
   return reply(env, chatId, messageId, `❌ Не куплено: ${result.reason || result.status}`);
 }
@@ -168,9 +177,11 @@ function signingKey(hex) {
   return crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, false, ["sign"]);
 }
 
+// A sold or delisted offer comes back as 200 with an empty list. Any other
+// answer means we can't tell, so treat the offer as still listed.
 async function offerStillListed(offerId) {
   const response = await fetch(`${DMARKET_API}/exchange/v1/offers/v2/${offerId}?gameId=9a92`);
-  if (!response.ok) return false;
+  if (!response.ok) return true;
   const data = await response.json().catch(() => ({}));
   return (data.offers || []).length > 0;
 }
