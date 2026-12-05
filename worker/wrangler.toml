@@ -1,6 +1,8 @@
 name = "dmarket-buy-button"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
+# Only the production URL is needed (Telegram webhook); no per-version preview URLs.
+preview_urls = false
 
 [vars]
 # Hard cap for one purchase via the button, in cents ($15.00).
