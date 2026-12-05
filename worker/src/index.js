@@ -3,6 +3,7 @@
  *
  * Flow: "🛒 Купить $X" -> "✅ Подтвердить / ✖ Отмена" -> DMarket buy -> the
  * button turns into the result and a reply with details is sent.
+ * Also answers /start and /balance (or the "💰 Баланс" keyboard button).
  *
  * Secrets (wrangler secret put ...), never in code:
  *   TELEGRAM_BOT_TOKEN, WEBHOOK_SECRET  - Telegram side
@@ -21,9 +22,32 @@ export default {
     }
     const update = await request.json();
     if (update.callback_query) ctx.waitUntil(handleCallback(update.callback_query, env));
+    if (update.message) ctx.waitUntil(handleMessage(update.message, env));
     return new Response("ok");
   },
 };
+
+const BALANCE_BUTTON = "💰 Баланс";
+
+async function handleMessage(message, env) {
+  const chatId = message.chat.id;
+  if (String(message.from?.id) !== String(env.OWNER_ID)) {
+    return send(env, chatId, "Это личный бот.");
+  }
+  const text = (message.text || "").trim();
+  if (text === "/balance" || text === BALANCE_BUTTON) {
+    return send(env, chatId, await balanceText(env), balanceKeyboard());
+  }
+  if (text === "/start") {
+    return send(env, chatId,
+      "Присылаю новые находки с DMarket с кнопкой «Купить».\n" +
+      `Баланс — кнопка «${BALANCE_BUTTON}» внизу или /balance.`, balanceKeyboard());
+  }
+}
+
+function balanceKeyboard() {
+  return { keyboard: [[{ text: BALANCE_BUTTON }]], resize_keyboard: true, is_persistent: true };
+}
 
 async function handleCallback(query, env) {
   const [action, offerId, priceCents] = (query.data || "").split(":");
@@ -190,6 +214,10 @@ function answer(env, callbackQueryId, text, showAlert = false) {
 function setButtons(env, chatId, messageId, buttons) {
   return telegram(env, "editMessageReplyMarkup",
     { chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: [buttons] } });
+}
+
+function send(env, chatId, text, replyMarkup) {
+  return telegram(env, "sendMessage", { chat_id: chatId, text, reply_markup: replyMarkup });
 }
 
 function reply(env, chatId, messageId, text) {
