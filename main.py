@@ -7,7 +7,13 @@ each new match to Telegram:
 DMarket's listing API doesn't expose effects or gems, so for every new offer
 we follow its "View at Steam" link and read the item's description from the
 seller's public Steam inventory. No DMarket account or API keys are needed.
+
+Auto-buy: an Aura Greevil up to AUTOBUY_MAX_CENTS is bought without a tap by
+the Cloudflare Worker (which holds the DMarket keys), at most
+AUTOBUY_DAILY_LIMIT a day. Turned on by the repo variable AUTOBUY_ENABLED=true.
 """
+from datetime import datetime
+from zoneinfo import ZoneInfo
 import html
 import json
 import logging
@@ -29,6 +35,14 @@ DMARKET_OWNER_ID = os.getenv("DMARKET_OWNER_ID", "").strip()
 
 DOTA2_GAME_ID = "9a92"
 SEEN_FILE = Path(__file__).with_name("seen.json")
+
+AUTOBUY_ENABLED = os.getenv("AUTOBUY_ENABLED", "").strip().lower() == "true"
+AUTOBUY_SECRET = os.getenv("AUTOBUY_SECRET", "").strip()
+AUTOBUY_URL = "https://dmarket-buy-button.kosmosq.workers.dev/autobuy"
+AUTOBUY_MAX_CENTS = 600  # the Worker enforces the same cap (AUTOBUY_MAX_CENTS)
+AUTOBUY_DAILY_LIMIT = 6
+AUTOBUY_TIMEZONE = ZoneInfo("Europe/Warsaw")
+AUTOBUY_FILE = Path(__file__).with_name("autobuy.json")  # {"YYYY-MM-DD": [offerId, ...]}
 
 MARKET_URL = "https://api.dmarket.com/exchange/v1/market/items/v2"
 OFFER_URL = "https://api.dmarket.com/exchange/v1/offers/v2/{offer_id}"
@@ -126,7 +140,7 @@ def ethereal_gems(lines: list[str]) -> str:
 WATCHES = [
     {
         "name": "Unusual Greevil", "search": "Unusual Greevil",
-        "emoji": "🐲", "label": "Effect", "match": greevil_aura_effect,
+        "emoji": "🐲", "label": "Effect", "match": greevil_aura_effect, "autobuy": True,
         "accept": lambda o: "greevil" in o["title"].lower()
                             and (o.get("dota2") or {}).get("quality") == "unusual",
     },
@@ -158,6 +172,33 @@ def send_telegram_message(text: str, reply_markup: dict | None = None) -> bool:
     return response.ok
 
 
+def try_autobuy(offer: dict, found: str, view_at_steam: str, bought: dict[str, list[str]]) -> bool:
+    """
+    Asks the Worker to buy the offer. Returns True when the Worker handled it
+    (and reported the result in Telegram), False to fall back to a normal alert.
+    """
+    price_cents = offer.get("priceCents", 0)
+    today = datetime.now(AUTOBUY_TIMEZONE).date().isoformat()
+    if not (AUTOBUY_ENABLED and AUTOBUY_SECRET) or price_cents > AUTOBUY_MAX_CENTS:
+        return False
+    if len(bought.get(today, [])) >= AUTOBUY_DAILY_LIMIT:
+        logging.info(f"Auto-buy: daily limit of {AUTOBUY_DAILY_LIMIT} reached, sending an alert instead")
+        return False
+    try:
+        response = requests.post(AUTOBUY_URL, headers={"X-Autobuy-Secret": AUTOBUY_SECRET}, json={
+            "offerId": offer["offerId"], "priceCents": price_cents, "title": offer["title"],
+            "effect": found, "steamUrl": view_at_steam,
+        }, timeout=60)
+        result = response.json().get("result")
+    except (requests.RequestsError, ValueError) as error:
+        logging.error(f"Auto-buy request failed: {error}")
+        return False
+    logging.info(f"Auto-buy {offer['title']} ${price_cents / 100:.2f}: {result}")
+    if result in ("bought", "pending"):
+        bought.setdefault(today, []).append(offer["offerId"])
+    return result in ("bought", "pending", "sold", "failed")
+
+
 def build_message(watch: dict, offer: dict, found: str, view_at_steam: str) -> str:
     price = offer.get("priceCents", 0) / 100
     url = f"https://dmarket.com/ingame-items/item-list/dota2-skins?userOfferId={offer['offerId']}"
@@ -173,6 +214,7 @@ def build_message(watch: dict, offer: dict, found: str, view_at_steam: str) -> s
 
 def main() -> None:
     seen: dict[str, str] = json.loads(SEEN_FILE.read_text()) if SEEN_FILE.exists() else {}
+    bought: dict[str, list[str]] = json.loads(AUTOBUY_FILE.read_text()) if AUTOBUY_FILE.exists() else {}
     listed: set[str] = set()
     all_fetched = True
 
@@ -188,6 +230,10 @@ def main() -> None:
         logging.info(f"{watch['name']}: {len(offers)} offers on DMarket, "
                      f"{sum(o['offerId'] in seen for o in offers)} already checked")
 
+        if watch.get("autobuy"):
+            # Check auto-buy candidates first: Steam only lets us read a few
+            # inventories per run, and cheap ones sell fast.
+            offers.sort(key=lambda o: o.get("priceCents", 0) > AUTOBUY_MAX_CENTS)
         for offer in offers:
             offer_id = offer["offerId"]
             if offer_id in seen:
@@ -204,9 +250,10 @@ def main() -> None:
             found = watch["match"](lines)
             logging.info(f"{offer['title']} ${offer.get('priceCents', 0) / 100:.2f} — "
                          f"{watch['label']}: {found or 'no match'}")
-            if found and not send_telegram_message(build_message(watch, offer, found, view_at_steam),
-                                                   buy_button(offer)):
-                continue  # not delivered — try again on the next run
+            if found and not (watch.get("autobuy") and try_autobuy(offer, found, view_at_steam, bought)):
+                if not send_telegram_message(build_message(watch, offer, found, view_at_steam),
+                                             buy_button(offer)):
+                    continue  # not delivered — try again on the next run
             seen[offer_id] = found
 
     # Forget offers that are no longer listed, so the file doesn't grow forever
@@ -214,6 +261,9 @@ def main() -> None:
     if all_fetched:
         seen = {k: v for k, v in seen.items() if k in listed}
     SEEN_FILE.write_text(json.dumps(seen, indent=1, sort_keys=True))
+    # Only the last week of purchases is needed for the daily limit.
+    bought = {day: ids for day, ids in sorted(bought.items())[-7:]}
+    AUTOBUY_FILE.write_text(json.dumps(bought, indent=1, sort_keys=True))
 
 
 if __name__ == "__main__":

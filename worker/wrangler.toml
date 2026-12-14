@@ -7,3 +7,5 @@ preview_urls = false
 [vars]
 # Hard cap for one purchase via the button, in cents ($15.00).
 MAX_PRICE_CENTS = "1500"
+# Hard cap for one automatic purchase (/autobuy), in cents ($6.00).
+AUTOBUY_MAX_CENTS = "600"
