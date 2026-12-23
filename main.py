@@ -38,6 +38,12 @@ DMARKET_OWNER_ID = os.getenv("DMARKET_OWNER_ID", "").strip()
 DOTA2_GAME_ID = "9a92"
 SEEN_FILE = Path(__file__).with_name("seen.json")
 
+# One run keeps polling for POLL_SECONDS (a check every POLL_INTERVAL seconds),
+# so a run started every minute by cron checks DMarket several times a minute.
+# 0 = a single check (local runs).
+POLL_SECONDS = float(os.getenv("POLL_SECONDS", "0"))
+POLL_INTERVAL = 12
+
 AUTOBUY_ENABLED = os.getenv("AUTOBUY_ENABLED", "").strip().lower() == "true"
 AUTOBUY_SECRET = os.getenv("AUTOBUY_SECRET", "").strip()
 AUTOBUY_URL = "https://dmarket-buy-button.kosmosq.workers.dev/autobuy"
@@ -249,9 +255,12 @@ def build_message(watch: dict, offer: dict, found: str, view_at_steam: str) -> s
     )
 
 
-def main() -> None:
-    seen: dict[str, str] = json.loads(SEEN_FILE.read_text()) if SEEN_FILE.exists() else {}
-    bought: dict[str, list[str]] = json.loads(AUTOBUY_FILE.read_text()) if AUTOBUY_FILE.exists() else {}
+class RateLimited(Exception):
+    """DMarket answered 429: stop polling until the next run."""
+
+
+def check_once(seen: dict[str, str], bought: dict[str, list[str]]) -> dict[str, str]:
+    """One pass over every watch; returns the updated seen offers."""
     listed: set[str] = set()
     all_fetched = True
 
@@ -260,6 +269,8 @@ def main() -> None:
             offers = [o for o in fetch_offers(watch["search"])
                       if watch["accept"](o) and not (DMARKET_OWNER_ID and o.get("owner") == DMARKET_OWNER_ID)]
         except requests.RequestsError as error:
+            if error.response is not None and error.response.status_code == 429:
+                raise RateLimited() from error
             logging.warning(f"{watch['name']}: DMarket search failed: {error}")
             all_fetched = False
             continue
@@ -295,10 +306,32 @@ def main() -> None:
     # (skipped when a search failed, or its offers would be re-sent next run).
     if all_fetched:
         seen = {k: v for k, v in seen.items() if k in listed}
-    SEEN_FILE.write_text(json.dumps(seen, indent=1, sort_keys=True))
-    # Only the last week of purchases is needed for the daily limit.
-    bought = {day: ids for day, ids in sorted(bought.items())[-7:]}
-    AUTOBUY_FILE.write_text(json.dumps(bought, indent=1, sort_keys=True))
+    return seen
+
+
+def main() -> None:
+    seen: dict[str, str] = json.loads(SEEN_FILE.read_text()) if SEEN_FILE.exists() else {}
+    bought: dict[str, list[str]] = json.loads(AUTOBUY_FILE.read_text()) if AUTOBUY_FILE.exists() else {}
+    deadline = time.monotonic() + POLL_SECONDS
+    checks = 0
+    while True:
+        started = time.monotonic()
+        try:
+            seen = check_once(seen, bought)
+        except RateLimited:
+            logging.warning("DMarket rate limit (429): no more checks this run")
+            break
+        checks += 1
+        # Save after every check, so a killed run loses nothing.
+        SEEN_FILE.write_text(json.dumps(seen, indent=1, sort_keys=True))
+        # Only the last week of purchases is needed for the daily limit.
+        bought = {day: ids for day, ids in sorted(bought.items())[-7:]}
+        AUTOBUY_FILE.write_text(json.dumps(bought, indent=1, sort_keys=True))
+        next_check = started + POLL_INTERVAL
+        if next_check > deadline:
+            break
+        time.sleep(max(0.0, next_check - time.monotonic()))
+    logging.info(f"{checks} check(s) this run")
 
 
 if __name__ == "__main__":

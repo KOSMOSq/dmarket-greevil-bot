@@ -15,6 +15,8 @@ concurrency:
 jobs:
   check-offers:
     runs-on: ubuntu-latest
+    # A run normally takes ~50 s; never let a stuck one hold up the next.
+    timeout-minutes: 3
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -35,6 +37,9 @@ jobs:
           DMARKET_OWNER_ID: ${{ secrets.DMARKET_OWNER_ID }}
           AUTOBUY_SECRET: ${{ secrets.AUTOBUY_SECRET }}
           AUTOBUY_ENABLED: ${{ vars.AUTOBUY_ENABLED }}
+          # Checks at ~0, 12, 24, 36 s: with ~12 s of setup the run ends before
+          # cron starts the next one a minute later.
+          POLL_SECONDS: "38"
         run: python main.py
 
       - name: Persist checked offers
