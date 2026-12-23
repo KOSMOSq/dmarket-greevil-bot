@@ -37,9 +37,10 @@ jobs:
           DMARKET_OWNER_ID: ${{ secrets.DMARKET_OWNER_ID }}
           AUTOBUY_SECRET: ${{ secrets.AUTOBUY_SECRET }}
           AUTOBUY_ENABLED: ${{ vars.AUTOBUY_ENABLED }}
-          # Checks at ~0, 12, 24, 36 s: with ~12 s of setup the run ends before
-          # cron starts the next one a minute later.
-          POLL_SECONDS: "38"
+          # Checks at ~0, 12, 24, 36, 48 s. With setup and saving a run takes a
+          # little over a minute; the concurrency group makes the next one wait
+          # (never two at once), so runs go back to back.
+          POLL_SECONDS: "50"
         run: python main.py
 
       - name: Persist checked offers
