@@ -47,7 +47,7 @@ POLL_INTERVAL = 12
 AUTOBUY_ENABLED = os.getenv("AUTOBUY_ENABLED", "").strip().lower() == "true"
 AUTOBUY_SECRET = os.getenv("AUTOBUY_SECRET", "").strip()
 AUTOBUY_URL = "https://dmarket-buy-button.kosmosq.workers.dev/autobuy"
-AUTOBUY_MAX_CENTS = 600  # the Worker enforces the same cap (AUTOBUY_MAX_CENTS)
+AUTOBUY_MAX_CENTS = 700  # the Worker enforces the same cap (AUTOBUY_MAX_CENTS)
 AUTOBUY_DAILY_LIMIT = 6
 AUTOBUY_TIMEZONE = ZoneInfo("Europe/Warsaw")
 AUTOBUY_FILE = Path(__file__).with_name("autobuy.json")  # {"YYYY-MM-DD": [offerId, ...]}
