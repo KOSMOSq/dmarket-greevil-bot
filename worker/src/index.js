@@ -45,12 +45,14 @@ async function handleAutobuy(request, env) {
     return Response.json({ result: "over_limit" }, { status: 400 });
   }
   // Don't trust the caller: look the offer up on DMarket ourselves. Even with a
-  // leaked AUTOBUY_SECRET only a listed Unusual Greevil at the stated price,
-  // under the cap, can be bought here.
+  // leaked AUTOBUY_SECRET only a listed Unusual Greevil with an "... Aura"
+  // effect, at the stated price, under the cap, can be bought here.
   const offer = await getOffer(offerId);
   if (!offer) return Response.json({ result: "sold" });
+  const auraEffect = (offer.dota2?.gems || []).some((gem) =>
+    gem.type === "Unusual Effect Gem" && /\saura$/i.test((gem.name || "").trim()));
   if (!/greevil/i.test(offer.title || "") || offer.dota2?.quality !== "unusual"
-      || offer.priceCents !== priceCents) {
+      || !auraEffect || offer.priceCents !== priceCents) {
     return Response.json({ result: "rejected" }, { status: 400 });
   }
 

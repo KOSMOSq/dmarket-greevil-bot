@@ -1,12 +1,14 @@
 """
-Watches DMarket for Dota 2 items with a specific Steam attribute and sends
-each new match to Telegram:
-  - Unusual Greevil couriers whose "Effect" is any "... Aura";
+Watches DMarket for Dota 2 items with a specific gem and sends each new match
+to Telegram:
+  - Unusual Greevil couriers whose unusual effect is any "... Aura";
   - Bow of the Lone Traveler (any quality) with any Ethereal Gem socketed.
 
-DMarket's listing API doesn't expose effects or gems, so for every new offer
-we follow its "View at Steam" link and read the item's description from the
-seller's public Steam inventory. No DMarket account or API keys are needed.
+DMarket's public listing API returns each item's gems (dota2.gems: the
+unusual effect, ethereal gems...), read from the item's Steam attributes, so
+no DMarket account or API keys are needed. Only when an offer comes without
+gems do we fall back to its "View at Steam" link and read the description
+from the seller's public Steam inventory.
 
 Auto-buy: an Aura Greevil up to AUTOBUY_MAX_CENTS is bought without a tap by
 the Cloudflare Worker (which holds the DMarket keys), at most
@@ -117,17 +119,33 @@ def get_steam_description(view_at_steam: str) -> list[str] | None:
     return None
 
 
-# Each matcher reads an item's Steam description lines and returns what to
-# report ("" when the item doesn't qualify). Sellers' custom descriptions
-# can't fake either: Steam shows them in quotes (e.g. "''Aura de Sanct''")
-# and escapes any HTML in them.
+def is_aura(effect: str) -> bool:
+    return effect.lower().split()[-1:] == ["aura"]
+
+
+def dmarket_gems(offer: dict, gem_type: str) -> list[str] | None:
+    """
+    Names of the offer's gems of gem_type, from DMarket's listing (built from
+    the item's Steam attributes, so sellers' custom descriptions can't fake
+    them). None when DMarket sent no gems at all, so Steam is asked instead.
+    """
+    gems = (offer.get("dota2") or {}).get("gems")
+    if not gems:
+        return None
+    return [g.get("name", "").strip() for g in gems if g.get("type") == gem_type]
+
+
+# Steam fallback: each matcher reads an item's Steam description lines and
+# returns what to report ("" when the item doesn't qualify). Sellers' custom
+# descriptions can't fake either: Steam shows them in quotes
+# (e.g. "''Aura de Sanct''") and escapes any HTML in them.
 
 def greevil_aura_effect(lines: list[str]) -> str:
     """The "Effect: ..." attribute, only when it is some "... Aura"."""
     for value in lines:
         if value.startswith("Effect:"):
             effect = value.removeprefix("Effect:").strip()
-            return effect if effect.lower().split()[-1:] == ["aura"] else ""
+            return effect if is_aura(effect) else ""
     return ""
 
 
@@ -140,13 +158,15 @@ def ethereal_gems(lines: list[str]) -> str:
 WATCHES = [
     {
         "name": "Unusual Greevil", "search": "Unusual Greevil",
-        "emoji": "🐲", "label": "Effect", "match": greevil_aura_effect, "autobuy": True,
+        "emoji": "🐲", "label": "Effect", "autobuy": True,
+        "gem_type": "Unusual Effect Gem", "gem_wanted": is_aura, "steam_match": greevil_aura_effect,
         "accept": lambda o: "greevil" in o["title"].lower()
                             and (o.get("dota2") or {}).get("quality") == "unusual",
     },
     {
         "name": "Bow of the Lone Traveler", "search": "Bow of the Lone Traveler",
-        "emoji": "🏹", "label": "Ethereal Gem", "match": ethereal_gems,
+        "emoji": "🏹", "label": "Ethereal Gem",
+        "gem_type": "Ethereal Gem", "gem_wanted": lambda name: True, "steam_match": ethereal_gems,
         "accept": lambda o: "bow of the lone traveler" in o["title"].lower(),
     },
 ]
@@ -199,6 +219,23 @@ def try_autobuy(offer: dict, found: str, view_at_steam: str, bought: dict[str, l
     return result in ("bought", "pending", "sold", "failed")
 
 
+def find_match(watch: dict, offer: dict) -> tuple[str | None, str | None]:
+    """
+    Returns (what matched or "" for no match, the "View at Steam" link), or
+    (None, None) when it can't be told this run, so the offer is retried.
+    The link is only looked up when it's needed (a match, or the Steam fallback).
+    """
+    names = dmarket_gems(offer, watch["gem_type"])
+    if names is not None:
+        found = ", ".join(name for name in names if watch["gem_wanted"](name))
+        return found, (get_view_at_steam(offer["offerId"]) or "") if found else ""
+    view_at_steam = get_view_at_steam(offer["offerId"])
+    lines = get_steam_description(view_at_steam)
+    if lines is None:
+        return None, None
+    return watch["steam_match"](lines), view_at_steam
+
+
 def build_message(watch: dict, offer: dict, found: str, view_at_steam: str) -> str:
     price = offer.get("priceCents", 0) / 100
     url = f"https://dmarket.com/ingame-items/item-list/dota2-skins?userOfferId={offer['offerId']}"
@@ -207,8 +244,8 @@ def build_message(watch: dict, offer: dict, found: str, view_at_steam: str) -> s
         f"🔍 <b>{html.escape(offer['title'])}</b>\n\n"
         f"✨ {watch['label']}: <b>{html.escape(found)}</b>\n"
         f"💰 ${price:.2f}\n\n"
-        f"🔗 {url}\n"
-        f"🎮 {view_at_steam}"
+        f"🔗 {url}"
+        + (f"\n🎮 {view_at_steam}" if view_at_steam else "")
     )
 
 
@@ -231,23 +268,21 @@ def main() -> None:
                      f"{sum(o['offerId'] in seen for o in offers)} already checked")
 
         if watch.get("autobuy"):
-            # Check auto-buy candidates first: Steam only lets us read a few
-            # inventories per run, and cheap ones sell fast.
+            # Check auto-buy candidates first: cheap ones sell fast, and the
+            # Steam fallback can only read a few inventories per run.
             offers.sort(key=lambda o: o.get("priceCents", 0) > AUTOBUY_MAX_CENTS)
         for offer in offers:
             offer_id = offer["offerId"]
             if offer_id in seen:
                 continue
             try:
-                view_at_steam = get_view_at_steam(offer_id)
-                lines = get_steam_description(view_at_steam)
+                found, view_at_steam = find_match(watch, offer)
             except requests.RequestsError as error:
                 logging.warning(f"{offer_id}: {error}")
                 continue
-            if lines is None:
+            if found is None:
                 continue  # couldn't read Steam this time — retry on the next run
 
-            found = watch["match"](lines)
             logging.info(f"{offer['title']} ${offer.get('priceCents', 0) / 100:.2f} — "
                          f"{watch['label']}: {found or 'no match'}")
             if found and not (watch.get("autobuy") and try_autobuy(offer, found, view_at_steam, bought)):
